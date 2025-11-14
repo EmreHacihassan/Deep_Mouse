@@ -1,0 +1,115 @@
+# ---- Python derleme çıktıları / bytecode ----
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ---- C uzantıları (Windows/Linux paylaşılan kütüphaneler) ----
+*.so
+*.pyd
+*.dll
+
+# ---- Paketleme / dağıtım çıktıları ----
+.Python
+build/
+dist/
+downloads/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.eggs/
+*.egg
+sdist/
+var/
+lib/
+lib64/
+parts/
+.installed.cfg
+
+# PyInstaller / cx_Freeze / Nuitka
+*.spec
+*.manifest
+
+# ---- Kurulum / pip logları ----
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ---- Test / coverage ----
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+coverage.xml
+nosetests.xml
+*.cover
+*.py,cover
+.pytest_cache/
+.hypothesis/
+.pyre/
+.pytype/
+.mypy_cache/
+.ruff_cache/
+.pylint.d/
+
+# ---- Jupyter / IPython ----
+.ipynb_checkpoints/
+profile_default/
+ipython_config.py
+
+# ---- Sanal ortamlar / araçlar ----
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+.env
+.env.*
+.python-version
+__pypackages__/
+
+# ---- IDE / Editör ----
+.vscode/
+.idea/
+.vs/
+*.code-workspace
+
+# ---- OS genel dosyaları ----
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# ---- Log / geçici / yedek ----
+*.log
+logs/
+log/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+
+# ---- Proje-özel: modeller ve büyük dosyalar ----
+# Not: Model dosyalarını repoya eklemek istemiyorsanız bu bölüm aktif kalsın.
+# Klasörü sürüm kontrolünde tutmak için `models/.gitkeep` bırakabilirsiniz.
+models/**
+!models/.gitkeep
+*.onnx
+*.pb
+*.tflite
+
+# ---- Medya kayıtları (opsiyonel) ----
+# Geliştirme sırasında oluşan büyük video/screen-record dosyalarını dışarıda tutmak için:
+recordings/
+captures/
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# ---- OpenCV / cache benzeri (genel) ----
+cache/
+.tmp/

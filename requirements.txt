@@ -1,0 +1,11 @@
+﻿# DeepMouse - Stabil ve test edilmiş sürümler
+numpy==1.22.0
+protobuf==3.20.3
+mediapipe==0.10.5
+opencv-python==4.8.1.78
+PyQt5==5.15.9
+pyautogui==0.9.54
+
+# Opsiyonel hızlandırma (yalnızca biri)
+# onnxruntime==1.18.0
+# onnxruntime-gpu==1.18.0
