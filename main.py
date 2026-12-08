@@ -1,130 +1,134 @@
-import threading
-import time
-import cv2
+import os
+import sys
+from contextlib import asynccontextmanager
+from typing import Optional
 
-from config import (
-    CAMERA_INDEX, FRAME_WIDTH, FRAME_HEIGHT, REQUEST_FPS, CAMERA_BACKEND, USE_MJPEG,
-    PROCESS_MAX_FPS, MAX_NUM_HANDS, MODEL_COMPLEXITY, DETECTION_CONFIDENCE,
-    TRACKING_CONFIDENCE, SHOW_DEBUG
+# --- Path Ayarı (Import Hatasını Çözer) ---
+# Bu dosya 'app/main.py' olduğu için, bir üst dizin (proje kökü) sys.path'e eklenir.
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.abspath(os.path.join(current_dir, ".."))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+# --- Opsiyonel: Hızlı JSON kütüphanesi (orjson) ---
+try:
+    import orjson
+    class ORJSONResponse(JSONResponse):
+        media_type = "application/json"
+        def render(self, content) -> bytes:
+            return orjson.dumps(content)
+    DefaultResponseClass = ORJSONResponse
+except ImportError:
+    DefaultResponseClass = JSONResponse
+
+# --- SLR Modülleri ---
+try:
+    from slr.models.infer import load_artifact, predict_url
+except ImportError as e:
+    print(f"KRİTİK HATA: 'slr' modülü yüklenemedi. Hata: {e}")
+    print(f"Python Path: {sys.path}")
+    load_artifact = None
+    predict_url = None
+
+# --- Ayarlar ---
+# Model yolu proje köküne göre belirlenir
+MODEL_PATH = os.path.join(project_root, "models", "model_v1.0.pkl")
+STATIC_DIR = os.path.join(current_dir, "static")
+
+# Global model değişkeni
+ml_models = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Uygulama başlarken modeli yükler, kapanırken temizler.
+    """
+    if load_artifact and os.path.exists(MODEL_PATH):
+        print(f"Model yükleniyor: {MODEL_PATH}")
+        try:
+            ml_models["artifact"] = load_artifact(MODEL_PATH)
+            print("Model başarıyla yüklendi.")
+        except Exception as e:
+            print(f"Model yüklenirken hata oluştu: {e}")
+            ml_models["artifact"] = None
+    else:
+        print(f"UYARI: Model dosyası bulunamadı ({MODEL_PATH}) veya import hatası var.")
+        ml_models["artifact"] = None
+    
+    yield
+    
+    ml_models.clear()
+    print("Model bellekten temizlendi.")
+
+app = FastAPI(
+    title="Suspicious Link Radar API",
+    version="1.0",
+    default_response_class=DefaultResponseClass,
+    lifespan=lifespan
 )
-from hand_tracker import HandTracker
-from mouse_controller import MouseController
-from gestures import GestureController
 
-def _open_camera(index: int, width: int, height: int, fps: int, backend: str, use_mjpeg: bool):
-    cap = None
-    backend_flag = 0
-    if backend.lower() == "dshow":
-        backend_flag = cv2.CAP_DSHOW
+# CORS (Tarayıcı erişimi için)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Statik Dosyalar (UI)
+if os.path.exists(STATIC_DIR):
+    app.mount("/ui", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+
+# --- Pydantic Modelleri ---
+class PredictRequest(BaseModel):
+    url: str
+    threshold: Optional[float] = 0.80
+
+# --- Endpointler ---
+
+@app.get("/")
+def read_root():
+    """Ana sayfa yönlendirmesi."""
+    if os.path.exists(os.path.join(STATIC_DIR, "index.html")):
+        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return {"message": "Suspicious Link Radar API is running. Go to /docs for Swagger UI."}
+
+@app.get("/health")
+def health_check():
+    """Sistem sağlık durumu."""
+    return {
+        "status": "active",
+        "model_loaded": ml_models.get("artifact") is not None,
+        "backend": "orjson" if DefaultResponseClass.__name__ == "ORJSONResponse" else "json"
+    }
+
+@app.post("/predict")
+def predict(request: PredictRequest):
+    """URL tahmini yapar."""
+    # Manuel validasyon
+    if not request.url or str(request.url).strip() == "":
+        raise HTTPException(status_code=400, detail="URL cannot be empty")
+    
+    artifact = ml_models.get("artifact")
+    if artifact is None:
+        raise HTTPException(status_code=503, detail="Model not loaded or not found.")
+    
     try:
-        cap = cv2.VideoCapture(index, backend_flag)
-    except Exception:
-        cap = cv2.VideoCapture(index)
-
-    # Çözünürlük ve FPS iste
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    if fps > 0:
-        cap.set(cv2.CAP_PROP_FPS, fps)
-
-    # MJPG FOURCC iste (Windows'ta USB kameralar için faydalı)
-    if use_mjpeg:
-        try:
-            fourcc = cv2.VideoWriter_fourcc(*"MJPG")
-            cap.set(cv2.CAP_PROP_FOURCC, fourcc)
-        except Exception:
-            pass
-
-    return cap
-
-def main():
-    cap = _open_camera(CAMERA_INDEX, FRAME_WIDTH, FRAME_HEIGHT, REQUEST_FPS, CAMERA_BACKEND, USE_MJPEG)
-    if not cap or not cap.isOpened():
-        print("Kamera açılamadı.")
-        return
-
-    # Yardımcı sınıflar
-    hand_tracker = HandTracker(
-        max_hands=MAX_NUM_HANDS,
-        detection_confidence=DETECTION_CONFIDENCE,
-        tracking_confidence=TRACKING_CONFIDENCE,
-        model_complexity=MODEL_COMPLEXITY,
-    )
-    mouse_controller = MouseController(camera_width=FRAME_WIDTH, camera_height=FRAME_HEIGHT)
-    gesture_controller = GestureController(mouse_controller)
-
-    # Yakalama thread'i: en güncel kareyi sakla
-    latest_lock = threading.Lock()
-    latest_frame = {"img": None}
-    stop = threading.Event()
-
-    def capture_loop():
-        while not stop.is_set():
-            ok, frame = cap.read()
-            if not ok:
-                time.sleep(0.005)
-                continue
-            frame = cv2.flip(frame, 1)
-            with latest_lock:
-                latest_frame["img"] = frame
-
-    t = threading.Thread(target=capture_loop, daemon=True)
-    t.start()
-
-    last_proc = 0.0
-    min_proc_dt = 1.0 / max(1.0, PROCESS_MAX_FPS)
-
-    try:
-        while True:
-            with latest_lock:
-                frame = None if latest_frame["img"] is None else latest_frame["img"].copy()
-            if frame is None:
-                time.sleep(0.005)
-                continue
-
-            now = time.time()
-            if (now - last_proc) < min_proc_dt:
-                # Fazla işlem yapmamak için bekle
-                time.sleep(0.001)
-                continue
-            last_proc = now
-
-            # El tespiti
-            hand_result = hand_tracker.process(frame)
-            if hand_result:
-                if isinstance(hand_result, tuple) and len(hand_result) == 3:
-                    x, y, pts = hand_result
-                    gesture_controller.handle_gestures(pts, frame)
-                    boundary_box = (0, 0, frame.shape[1] - 1, frame.shape[0] - 1)
-                    mouse_controller.move_mouse(x, y, boundary_box)
-                    if SHOW_DEBUG:
-                        hand_tracker.draw_landmarks(frame, hand_result)
-                else:
-                    gesture_controller.handle_gestures(hand_result, frame)
-                    if SHOW_DEBUG:
-                        h, w = frame.shape[:2]
-                        pts = []
-                        for lm in getattr(hand_result, "landmark", []):
-                            pts.append((int(lm.x * w), int(lm.y * h)))
-                        hand_tracker.draw_landmarks(frame, (0, 0, pts))
-
-            # Görüntüyü göster
-            cv2.imshow("El ile Fare Kontrolü", frame)
-            if cv2.waitKey(1) & 0xFF == 27:  # ESC
-                break
-
-    finally:
-        stop.set()
-        try:
-            t.join(timeout=1.0)
-        except Exception:
-            pass
-        try:
-            cap.release()
-        except Exception:
-            pass
-        hand_tracker.close()
-        cv2.destroyAllWindows()
+        result = predict_url(artifact, request.url, threshold=request.threshold)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prediction error: {str(e)}")
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+    # Doğrudan çalıştırıldığında port ayarı
+    port = int(os.getenv("PORT", 8081))
+    print(f"Sunucu başlatılıyor... http://127.0.0.1:{port}")
+    uvicorn.run("app.main:app", host="127.0.0.1", port=port, reload=True)
